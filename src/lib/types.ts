@@ -236,7 +236,6 @@ export interface Client {
   vatNumber: string;
   defaultCurrency: string;
   notes: string;
-  accountingCode: string | null;
   invoiceEmail?: string;
   defaultBankAccountId?: string;
   createdAt: string;

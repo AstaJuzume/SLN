@@ -37,7 +37,7 @@ export default function ClientDetailPage({ mode }: Props) {
   const [form, setForm] = useState({
     name: '', code: '', country: 'Lietuva', contactPerson: '', email: '', phone: '',
     paymentTermDays: 30, active: true, address: '', city: '', vatNumber: '',
-    defaultCurrency: 'EUR', notes: '', accountingCode: '', invoiceEmail: '', defaultBankAccountId: '',
+    defaultCurrency: 'EUR', notes: '', invoiceEmail: '', defaultBankAccountId: '',
   });
 
   const [duplicateWarning, setDuplicateWarning] = useState<string | null>(null);
@@ -50,7 +50,7 @@ export default function ClientDetailPage({ mode }: Props) {
         paymentTermDays: client.paymentTermDays, active: client.active,
         address: client.address, city: client.city, vatNumber: client.vatNumber,
         defaultCurrency: client.defaultCurrency, notes: client.notes,
-        accountingCode: client.accountingCode ?? '', invoiceEmail: client.invoiceEmail ?? '', defaultBankAccountId: client.defaultBankAccountId ?? '',
+        invoiceEmail: client.invoiceEmail ?? '', defaultBankAccountId: client.defaultBankAccountId ?? '',
       });
     }
   }, [client]);
@@ -216,7 +216,6 @@ export default function ClientDetailPage({ mode }: Props) {
                         { label: 'PVM kodas', value: client?.vatNumber },
                         { label: 'Šalis', value: client?.country },
                         { label: 'Adresas', value: `${client?.address ?? ''}, ${client?.city ?? ''}` },
-                        { label: 'Apskaitos kodas', value: client?.accountingCode ? `${client.accountingCode} (kliento identifikatorius apskaitos sistemoje)` : '—' },
                       ]} />
                     </div>
                     <div>
