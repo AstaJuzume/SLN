@@ -1,7 +1,12 @@
+import assets from '../../../scripts/demo-assets.json';
 import type { OrderDocument } from '@/lib/types';
 
+export const demoInvoiceAttachmentUrl = 'data:application/pdf;base64,' + assets['Demonstracinis_CMR.pdf'];
+
 export function orderDocumentUrl(document: OrderDocument) {
-  return document.assetUrl ?? (document.type === 'Nuotrauka' ? '/demo/Demonstracine_krovinio_nuotrauka.png' : '/demo/Demonstracinis_CMR.pdf');
+  return document.assetUrl ?? (document.type === 'Nuotrauka'
+    ? 'data:image/png;base64,' + assets['Demonstracine_krovinio_nuotrauka.png']
+    : demoInvoiceAttachmentUrl);
 }
 
 export function parseCoordinates(value: string): [number, number] | null {

@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.app.json",
     "predev": "node scripts/materialize-demo-assets.mjs",
-    "prebuild": "node scripts/materialize-demo-assets.mjs"
+    "prebuild": "node scripts/materialize-demo-assets.mjs",
+    "build:pages": "vite build --base=/SLN/ --assetsDir=pages-assets && node scripts/update-pages.mjs"
   },
   "dependencies": {
     "@mantine/core": "^7.17.8",

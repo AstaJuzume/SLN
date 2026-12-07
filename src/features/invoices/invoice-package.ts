@@ -1,13 +1,13 @@
 import type { Invoice, Order } from '@/lib/types';
 import { renderElementPdf } from '@/utils/documents';
-import { orderDocumentUrl } from '@/features/orders/order-details';
+import { demoInvoiceAttachmentUrl, orderDocumentUrl } from '@/features/orders/order-details';
 
 type Attachment = Invoice['attachments'][number];
 
 export function attachmentUrl(attachment: Attachment, orders: Order[]) {
   const documents = orders.find(item => item.id === attachment.orderId)?.orderDocuments ?? [];
   const document = documents.find(item => attachment.documentId ? item.id === attachment.documentId : item.name === attachment.name);
-  return document ? orderDocumentUrl(document) : '/demo/Demonstracinis_CMR.pdf';
+  return document ? orderDocumentUrl(document) : demoInvoiceAttachmentUrl;
 }
 
 function download(bytes: BlobPart, type: string, name: string) {
