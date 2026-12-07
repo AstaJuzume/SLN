@@ -1,3 +1,4 @@
+import dayjs from 'dayjs';
 import { DateInput } from '@mantine/dates';
 import { Box, Text } from '@mantine/core';
 import type { ReactNode } from 'react';
@@ -13,10 +14,10 @@ interface DateFieldProps {
 }
 
 export function DateField({ label, required, value, onChange, placeholder, error, clearable }: DateFieldProps) {
-  const dateValue = value ? new Date(value) : null;
+  const dateValue = value ? dayjs(value).toDate() : null;
   const handleChange = (val: Date | null) => {
     if (val) {
-      onChange(val.toISOString().slice(0, 10));
+      onChange(dayjs(val).format('YYYY-MM-DD'));
     } else {
       onChange(null);
     }
@@ -30,6 +31,8 @@ export function DateField({ label, required, value, onChange, placeholder, error
         </Text>
       )}
       <DateInput
+        aria-label={label}
+        aria-required={required}
         value={dateValue}
         onChange={handleChange}
         valueFormat="YYYY-MM-DD"

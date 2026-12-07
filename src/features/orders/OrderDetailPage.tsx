@@ -15,7 +15,7 @@ import { useGetClients, useGetTrucks, useGetTrailers, useGetEmployees, useGetInv
 import { PageHeader, Card, DetailGrid, SectionTitle, ListRow } from '@/components/ui';
 import { TextField, TextAreaField, SelectField, NumberField, DateField, DateTimeField } from '@/components/ui';
 import { StatusBadge } from '@/components/common/StatusBadge';
-import { orderDocumentUrl, parseCoordinates } from './order-details';
+import { orderDocumentUrl, routeValidationErrors } from './order-details';
 import { formatDate, formatDateTime, formatCurrency } from '@/utils/format';
 import { notifications } from '@mantine/notifications';
 import { DataTable } from '@/components/data-table';
@@ -53,6 +53,7 @@ export default function OrderDetailPage({ mode }: Props) {
 
   const [form, setForm] = useState<Partial<Order>>({});
   const [routePoints, setRoutePoints] = useState<RoutePoint[]>([]);
+  const [isRouteEditing, setIsRouteEditing] = useState(false);
   const [conflicts, setConflicts] = useState<{ type: string; orderNumber: string; dates: string }[]>([]);
   const [activeTab, setActiveTab] = useState(searchParams.get('tab') ?? 'general');
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
@@ -79,7 +80,7 @@ export default function OrderDetailPage({ mode }: Props) {
   useEffect(() => {
     if (order) {
       setForm(order);
-      setRoutePoints(order.routePoints);
+      if (isEditing) setRoutePoints(order.routePoints);
     } else if (isCreate) {
       setForm({
         clientId: '', clientOrderNumber: '', status: 'Juodraštis', currency: 'EUR',
@@ -92,7 +93,12 @@ export default function OrderDetailPage({ mode }: Props) {
         { id: 'rp-1', type: 'Pakrovimas', country: '', city: '', address: '', date: '', timeWindow: '', contact: '', note: '' },
       ]);
     }
-  }, [order, isCreate]);
+  }, [order, isCreate, isEditing]);
+
+  useEffect(() => {
+    setIsRouteEditing(false);
+    setValidationErrors({});
+  }, [id]);
 
   const presetClient = clients?.find(client => client.id === searchParams.get('clientId'));
   useEffect(() => {
@@ -118,17 +124,9 @@ export default function OrderDetailPage({ mode }: Props) {
     if (!form.clientId) errors.clientId = 'Privalomas laukas';
     if (!form.clientOrderNumber) errors.clientOrderNumber = 'Privalomas laukas';
     if (!form.receivedDate) errors.receivedDate = 'Privalomas laukas';
-    if (routePoints.length < 2) errors.route = 'Reikia bent pakrovimo ir iškrovimo taškų';
     if (!form.price || form.price <= 0) errors.price = 'Privalomas laukas';
     if (form.palletExchange === 'Su kabliais' && (!form.hookCount || form.hookCount < 1)) errors.hookCount = 'Privalomas laukas (min. 1)';
-    routePoints.forEach((rp, idx) => {
-      if (!rp.type) errors[`rp-${idx}-type`] = 'Privalomas laukas';
-      if (!rp.country) errors[`rp-${idx}-country`] = 'Privalomas laukas';
-      if (!rp.city) errors[`rp-${idx}-city`] = 'Privalomas laukas';
-      if (!rp.address) errors[`rp-${idx}-address`] = 'Privalomas laukas';
-      if (!rp.date) errors[`rp-${idx}-date`] = 'Privalomas laukas';
-      if (rp.coordinates && !parseCoordinates(rp.coordinates)) errors[`rp-${idx}-coordinates`] = 'Įveskite platumą ir ilgumą, pvz. 54.6872, 25.2797';
-    });
+    Object.assign(errors, routeValidationErrors(routePoints));
     setValidationErrors(errors);
     return Object.keys(errors).length === 0;
   };
@@ -138,19 +136,44 @@ export default function OrderDetailPage({ mode }: Props) {
     conflictMut.mutateAsync({ orderId: id ?? '', truckId, trailerId, driverId, start, end }).then(setConflicts);
   };
 
-  const addRoutePoint = () => {
-    setRoutePoints([...routePoints, { id: `rp-${Date.now()}`, type: 'Iškrovimas', country: '', city: '', address: '', date: '', timeWindow: '', contact: '', note: '' }]);
-  };
-
-  const moveRoutePoint = (index: number, offset: number) => {
-    const next = index + offset;
-    if (next < 0 || next >= routePoints.length) return;
-    setRoutePoints(points => points.map((point, position) => position === index ? points[next] : position === next ? points[index] : point));
+  const addRoutePoint = (type: RoutePoint['type']) => {
+    const point: RoutePoint = { id: crypto.randomUUID(), type, country: '', city: '', address: '', date: '', timeWindow: '', contact: '', note: '' };
+    setRoutePoints(points => {
+      const firstUnload = type === 'Pakrovimas' ? points.findIndex(item => item.type === 'Iškrovimas') : -1;
+      const index = firstUnload < 0 ? points.length : firstUnload;
+      return [...points.slice(0, index), point, ...points.slice(index)];
+    });
     setValidationErrors({});
   };
 
-  const removeRoutePoint = (rpId: string) => {
-    setRoutePoints(routePoints.filter(rp => rp.id !== rpId));
+  const moveRoutePoint = (index: number, offset: number) => {
+    const target = index + offset;
+    setRoutePoints(points => {
+      if (target < 0 || target >= points.length) return points;
+      const reordered = [...points];
+      const [point] = reordered.splice(index, 1);
+      reordered.splice(target, 0, point);
+      return reordered;
+    });
+    setValidationErrors({});
+  };
+
+  const removeRoutePoint = (pointId: string) => {
+    setRoutePoints(points => points.filter(point => point.id !== pointId));
+    setValidationErrors({});
+  };
+
+  const saveRoute = () => {
+    if (!order || updateMut.isPending) return;
+    const errors = routeValidationErrors(routePoints, order.status !== 'Juodraštis');
+    setValidationErrors(errors);
+    if (Object.keys(errors).length) return;
+    updateMut.mutate({ id: order.id, data: { routePoints }, action: 'Atnaujintas maršrutas' }, {
+      onSuccess: () => {
+        setIsRouteEditing(false);
+        notifications.show({ message: 'Maršrutas išsaugotas', color: 'green' });
+      },
+    });
   };
 
   const handleSaveDraft = () => {
@@ -185,15 +208,7 @@ export default function OrderDetailPage({ mode }: Props) {
     if (!order?.receivedDate) errors.receivedDate = 'Privalomas laukas';
     if (!order?.price || order.price <= 0) errors.price = 'Privalomas laukas';
     if (order?.palletExchange === 'Su kabliais' && (!order?.hookCount || order.hookCount < 1)) errors.hookCount = 'Privalomas laukas (min. 1)';
-    const rps = order?.routePoints ?? [];
-    if (rps.length < 2) errors.route = 'Reikia bent pakrovimo ir iškrovimo taškų';
-    rps.forEach((rp, idx) => {
-      if (!rp.type) errors[`rp-${idx}-type`] = 'Privalomas laukas';
-      if (!rp.country) errors[`rp-${idx}-country`] = 'Privalomas laukas';
-      if (!rp.city) errors[`rp-${idx}-city`] = 'Privalomas laukas';
-      if (!rp.address) errors[`rp-${idx}-address`] = 'Privalomas laukas';
-      if (!rp.date) errors[`rp-${idx}-date`] = 'Privalomas laukas';
-    });
+    Object.assign(errors, routeValidationErrors(order?.routePoints ?? []));
     return errors;
   };
 
@@ -334,6 +349,47 @@ export default function OrderDetailPage({ mode }: Props) {
     return <Text c="var(--color-text-muted)">Kraunama...</Text>;
   }
 
+  const renderRouteEditor = () => (
+    <Stack gap={16}>
+      {validationErrors.route && <Alert color="red" role="alert">{validationErrors.route}</Alert>}
+      {routePoints.map((rp, idx) => (
+        <Box key={rp.id} style={{ border: '1px solid var(--color-border)', borderRadius: 8, padding: 16 }}>
+          <Group justify="space-between" mb={16}>
+            <Text fw={500} fz="15px" c="var(--color-text-strong)">{rp.type} #{idx + 1}</Text>
+            <Group gap={4}>
+              <ActionIcon aria-label={`Perkelti tašką ${idx + 1} aukštyn`} disabled={idx === 0} onClick={() => moveRoutePoint(idx, -1)} variant="subtle"><ArrowUp size={16} /></ActionIcon>
+              <ActionIcon aria-label={`Perkelti tašką ${idx + 1} žemyn`} disabled={idx === routePoints.length - 1} onClick={() => moveRoutePoint(idx, 1)} variant="subtle"><ArrowDown size={16} /></ActionIcon>
+            </Group>
+            {routePoints.length > 1 && (
+              <ActionIcon variant="subtle" color="red" size={28} aria-label={`Pašalinti tašką ${idx + 1}`} onClick={() => removeRoutePoint(rp.id)}>
+                <Trash size={14} />
+              </ActionIcon>
+            )}
+          </Group>
+          <SimpleGrid cols={{ base: 1, md: 3 }} spacing={16}>
+            <Box data-error={!!validationErrors[`rp-${idx}-type`]}><SelectField label="Tipas" required error={validationErrors[`rp-${idx}-type`]} value={rp.type} onChange={(v) => { const pts = [...routePoints]; pts[idx] = { ...rp, type: (v ?? rp.type) as RoutePoint['type'] }; setRoutePoints(pts); }} data={['Pakrovimas', 'Iškrovimas']} /></Box>
+            <Box data-error={!!validationErrors[`rp-${idx}-country`]}><SelectField label="Šalis" required error={validationErrors[`rp-${idx}-country`]} value={rp.country || null} onChange={(v) => { const pts = [...routePoints]; pts[idx] = { ...rp, country: v ?? '' }; setRoutePoints(pts); }} data={['Lietuva', 'Vokietija', 'Švedija', 'Lenkija', 'Estija', 'Latvija', 'Suomija', 'Čekija', 'Nyderlandai']} /></Box>
+            <Box data-error={!!validationErrors[`rp-${idx}-city`]}><TextField label="Miestas" required error={validationErrors[`rp-${idx}-city`]} value={rp.city} onChange={(v) => { const pts = [...routePoints]; pts[idx] = { ...rp, city: v }; setRoutePoints(pts); }} /></Box>
+          </SimpleGrid>
+          <SimpleGrid cols={{ base: 1, md: 3 }} spacing={16} mt={16}>
+            <Box data-error={!!validationErrors[`rp-${idx}-address`]}><TextField label="Adresas" required error={validationErrors[`rp-${idx}-address`]} value={rp.address} onChange={(v) => { const pts = [...routePoints]; pts[idx] = { ...rp, address: v }; setRoutePoints(pts); }} /></Box>
+            <Box data-error={!!validationErrors[`rp-${idx}-date`]}><DateField label="Data" required error={validationErrors[`rp-${idx}-date`]} value={rp.date || null} onChange={(v) => { const pts = [...routePoints]; pts[idx] = { ...rp, date: v ?? '' }; setRoutePoints(pts); }} clearable /></Box>
+            <TextField label="Laiko langas" value={rp.timeWindow} onChange={(v) => { const pts = [...routePoints]; pts[idx] = { ...rp, timeWindow: v }; setRoutePoints(pts); }} placeholder="pvz. 08:00-12:00" />
+          </SimpleGrid>
+          <SimpleGrid cols={{ base: 1, md: 2 }} spacing={16} mt={16}>
+            <TextField label="Koordinatės" value={rp.coordinates ?? ''} placeholder="54.6872, 25.2797" error={validationErrors[`rp-${idx}-coordinates`]} onChange={value => setRoutePoints(points => points.map(point => point.id === rp.id ? { ...point, coordinates: value } : point))} />
+            <TextField label="Kontaktas" value={rp.contact} onChange={(v) => { const pts = [...routePoints]; pts[idx] = { ...rp, contact: v }; setRoutePoints(pts); }} />
+            <TextField label="Pastaba" value={rp.note} onChange={(v) => { const pts = [...routePoints]; pts[idx] = { ...rp, note: v }; setRoutePoints(pts); }} />
+          </SimpleGrid>
+        </Box>
+      ))}
+      <Group>
+        <Button size="sm" variant="light" leftSection={<Plus size={16} />} onClick={() => addRoutePoint('Pakrovimas')}>Pridėti pakrovimą</Button>
+        <Button size="sm" variant="light" leftSection={<Plus size={16} />} onClick={() => addRoutePoint('Iškrovimas')}>Pridėti iškrovimą</Button>
+      </Group>
+    </Stack>
+  );
+
   if (isEditing) {
     return (
       <div>
@@ -395,45 +451,7 @@ export default function OrderDetailPage({ mode }: Props) {
               <Card>
                 <Stack gap={16}>
                   <SectionTitle>Maršrutas</SectionTitle>
-                  {routePoints.map((rp, idx) => (
-                    <Box key={rp.id} style={{ border: '1px solid var(--color-border)', borderRadius: 8, padding: 16 }}>
-                      <Group justify="space-between" mb={16}>
-                        <Text fw={500} fz="15px" c="var(--color-text-strong)">{rp.type} #{idx + 1}</Text>
-                        <Group gap={4}>
-                          <ActionIcon aria-label={`Perkelti tašką ${idx + 1} aukštyn`} disabled={idx === 0} onClick={() => moveRoutePoint(idx, -1)} variant="subtle"><ArrowUp size={16} /></ActionIcon>
-                          <ActionIcon aria-label={`Perkelti tašką ${idx + 1} žemyn`} disabled={idx === routePoints.length - 1} onClick={() => moveRoutePoint(idx, 1)} variant="subtle"><ArrowDown size={16} /></ActionIcon>
-                        </Group>
-                        {routePoints.length > 1 && (
-                          <ActionIcon variant="subtle" color="red" size={28} onClick={() => removeRoutePoint(rp.id)}>
-                            <Trash size={14} />
-                          </ActionIcon>
-                        )}
-                      </Group>
-                      <SimpleGrid cols={{ base: 1, md: 3 }} spacing={16}>
-                        <Box data-error={!!validationErrors[`rp-${idx}-type`]}><SelectField label="Tipas" required error={validationErrors[`rp-${idx}-type`]} value={rp.type} onChange={(v) => { const pts = [...routePoints]; pts[idx] = { ...rp, type: v as 'Pakrovimas' | 'Iškrovimas' }; setRoutePoints(pts); }} data={['Pakrovimas', 'Iškrovimas']} /></Box>
-                        <Box data-error={!!validationErrors[`rp-${idx}-country`]}><SelectField label="Šalis" required error={validationErrors[`rp-${idx}-country`]} value={rp.country || null} onChange={(v) => { const pts = [...routePoints]; pts[idx] = { ...rp, country: v ?? '' }; setRoutePoints(pts); }} data={['Lietuva', 'Vokietija', 'Švedija', 'Lenkija', 'Estija', 'Latvija', 'Suomija', 'Čekija', 'Nyderlandai']} /></Box>
-                        <Box data-error={!!validationErrors[`rp-${idx}-city`]}><TextField label="Miestas" required error={validationErrors[`rp-${idx}-city`]} value={rp.city} onChange={(v) => { const pts = [...routePoints]; pts[idx] = { ...rp, city: v }; setRoutePoints(pts); }} /></Box>
-                      </SimpleGrid>
-                      <SimpleGrid cols={{ base: 1, md: 3 }} spacing={16} mt={16}>
-                        <Box data-error={!!validationErrors[`rp-${idx}-address`]}><TextField label="Adresas" required error={validationErrors[`rp-${idx}-address`]} value={rp.address} onChange={(v) => { const pts = [...routePoints]; pts[idx] = { ...rp, address: v }; setRoutePoints(pts); }} /></Box>
-                        <Box data-error={!!validationErrors[`rp-${idx}-date`]}><DateField label="Data" required error={validationErrors[`rp-${idx}-date`]} value={rp.date || null} onChange={(v) => { const pts = [...routePoints]; pts[idx] = { ...rp, date: v ?? '' }; setRoutePoints(pts); }} clearable /></Box>
-                        <TextField label="Laiko langas" value={rp.timeWindow} onChange={(v) => { const pts = [...routePoints]; pts[idx] = { ...rp, timeWindow: v }; setRoutePoints(pts); }} placeholder="pvz. 08:00-12:00" />
-                      </SimpleGrid>
-                      <SimpleGrid cols={{ base: 1, md: 2 }} spacing={16} mt={16}>
-                        <TextField label="Koordinatės" value={rp.coordinates ?? ''} placeholder="54.6872, 25.2797" error={validationErrors[`rp-${idx}-coordinates`]} onChange={value => setRoutePoints(points => points.map(point => point.id === rp.id ? { ...point, coordinates: value } : point))} />
-                        <TextField label="Kontaktas" value={rp.contact} onChange={(v) => { const pts = [...routePoints]; pts[idx] = { ...rp, contact: v }; setRoutePoints(pts); }} />
-                        <TextField label="Pastaba" value={rp.note} onChange={(v) => { const pts = [...routePoints]; pts[idx] = { ...rp, note: v }; setRoutePoints(pts); }} />
-                      </SimpleGrid>
-                    </Box>
-                  ))}
-                  <Group>
-                    <Box onClick={addRoutePoint} style={{ cursor: 'pointer' }}>
-                      <Group gap={8}>
-                        <Plus size={16} color="var(--color-accent)" />
-                        <Text fz="15px" c="var(--color-accent)">Pridėti tašką</Text>
-                      </Group>
-                    </Box>
-                  </Group>
+                  {renderRouteEditor()}
                 </Stack>
               </Card>
             </div>
@@ -683,9 +701,28 @@ export default function OrderDetailPage({ mode }: Props) {
                       {(order?.routePoints.length ?? 0)} taškai
                       {loadPt && unloadPt ? ` · Pakrovimas ${formatDate(loadPt.date)} → Iškrovimas ${formatDate(unloadPt.date)}` : ''}
                     </Text>
-                    <Button variant="outline" size="sm" leftSection={<MapPin size={16} />} onClick={() => navigate(`/zemelapis?order=${id}`)} styles={{ root: { height: 36 } }}>Rodyti žemėlapyje</Button>
+                    <Group>
+                      {order && order.status !== 'Atšauktas' && !isRouteEditing && (
+                        <Button variant="outline" size="sm" leftSection={<Pencil size={16} />} onClick={() => {
+                          setRoutePoints(order.routePoints);
+                          setValidationErrors({});
+                          setIsRouteEditing(true);
+                        }}>Redaguoti maršrutą</Button>
+                      )}
+                      {!isRouteEditing && <Button variant="outline" size="sm" leftSection={<MapPin size={16} />} onClick={() => navigate(`/zemelapis?order=${id}`)} styles={{ root: { height: 36 } }}>Rodyti žemėlapyje</Button>}
+                    </Group>
                   </Group>
-                  <Stack gap={0}>
+                  {isRouteEditing ? <Card>
+                    {renderRouteEditor()}
+                    <Group justify="flex-end" mt="md">
+                      <Button variant="subtle" disabled={updateMut.isPending} onClick={() => {
+                        setRoutePoints(order?.routePoints ?? []);
+                        setValidationErrors({});
+                        setIsRouteEditing(false);
+                      }}>Atšaukti</Button>
+                      <Button loading={updateMut.isPending} onClick={saveRoute}>Išsaugoti maršrutą</Button>
+                    </Group>
+                  </Card> : <Stack gap={0}>
                     {order?.routePoints.map((rp, idx) => {
                       const isLast = idx === (order?.routePoints.length ?? 0) - 1;
                       return (
@@ -708,7 +745,7 @@ export default function OrderDetailPage({ mode }: Props) {
                         </Box>
                       );
                     })}
-                  </Stack>
+                  </Stack>}
                 </Stack>
               </Tabs.Panel>
 
