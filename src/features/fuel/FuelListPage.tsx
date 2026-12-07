@@ -4,7 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Card, Group, Select, Button, Box, Text, Stack, Alert, SegmentedControl, ActionIcon, Modal, TextInput, SimpleGrid, Badge, Tooltip } from '@mantine/core';
 import { FileArrowDown, Download, Eye, Upload, ListBullets, FolderOpen, MicrosoftExcelLogo } from '@phosphor-icons/react';
 import { notifications } from '@mantine/notifications';
-import { needsFuelAllocationReview } from './fuel-allocation';
+import { fuelCheckThreshold, needsFuelAllocationReview } from './fuel-allocation';
 import { useGetFuelTransactions } from './api/hooks';
 import { useCheckSharePointFolder, useImportFuelFile, buildImportPreview } from './api/import-hooks';
 import { useGetTrucks, useGetTrailers, useGetFuelSupplierInvoices, useGetFuelSuppliers, useGetMonthlyFuelBalances, useGetFuelNormSettings, useGetFuelImportFiles } from '@/lib/hooks';
@@ -97,6 +97,7 @@ export default function FuelListPage() {
         }
       } else if (tabParam === 'import' || tabParam === 'trucks' || tabParam === 'trailers' || tabParam === 'invoices' || tabParam === 'balances') {
         setActiveTab(tabParam);
+        if (tabParam === 'trucks' || tabParam === 'trailers') setVehicleTypeFilter(tabParam);
         if (tabParam === 'balances' && monthParam) setSelectedMonth(monthParam);
       }
     }
@@ -111,6 +112,8 @@ export default function FuelListPage() {
   const supplierFilter = searchParams.get('supplier') ?? '';
   const cardFilter = searchParams.get('card') ?? '';
   const productFilter = searchParams.get('product') ?? '';
+  const allocationFilter = searchParams.get('allocation') === 'check';
+  const flaggedAllocations = (transactions ?? []).filter(needsFuelAllocationReview).length;
 
   const updateParam = (key: string, val: string) => {
     const next = new URLSearchParams(searchParams);
@@ -126,14 +129,14 @@ export default function FuelListPage() {
   const setCardFilter = (val: string | null) => updateParam('card', val ?? '');
   const setProductFilter = (val: string | null) => updateParam('product', val ?? '');
 
-  const hasActiveFilters = search !== '' || resultFilter !== '' || reviewFilter !== '' || vehicleFilter !== '' || periodFilter !== '' || supplierFilter !== '' || cardFilter !== '' || productFilter !== '';
+  const hasActiveFilters = allocationFilter || search !== '' || resultFilter !== '' || reviewFilter !== '' || vehicleFilter !== '' || periodFilter !== '' || supplierFilter !== '' || cardFilter !== '' || productFilter !== '';
   const clearFilters = () => setSearchParams({}, { replace: true });
 
   const filtered = useMemo(() => {
     if (!transactions) return [];
     const targetVehicleType = vehicleTypeFilter === 'trucks' ? 'Vilkikas' : 'Puspriekabė';
     return transactions.filter((t) => {
-      const matchesVehicleType = t.vehicleType === targetVehicleType;
+      const matchesVehicleType = t.vehicleType === targetVehicleType || (targetVehicleType === 'Vilkikas' && t.vehicleType === null);
       const matchesSearch = !search || t.location.toLowerCase().includes(search.toLowerCase()) || t.supplier.toLowerCase().includes(search.toLowerCase());
       const matchesResult = !resultFilter || effectiveComparisonResult(t) === resultFilter;
       const matchesReview = !reviewFilter || t.reviewProgress === reviewFilter;
@@ -142,9 +145,10 @@ export default function FuelListPage() {
       const matchesSupplier = !supplierFilter || t.supplier === supplierFilter;
       const matchesCard = !cardFilter || t.cardIdentifier === cardFilter;
       const matchesProduct = !productFilter || t.product === productFilter;
-      return matchesVehicleType && matchesSearch && matchesResult && matchesReview && matchesVehicle && matchesPeriod && matchesSupplier && matchesCard && matchesProduct;
+      return matchesVehicleType && matchesSearch && matchesResult && matchesReview && matchesVehicle && matchesPeriod && matchesSupplier && matchesCard && matchesProduct
+        && (!allocationFilter || needsFuelAllocationReview(t));
     });
-  }, [transactions, vehicleTypeFilter, search, resultFilter, reviewFilter, vehicleFilter, periodFilter, supplierFilter, cardFilter, productFilter]);
+  }, [transactions, vehicleTypeFilter, search, resultFilter, reviewFilter, vehicleFilter, periodFilter, supplierFilter, cardFilter, productFilter, allocationFilter]);
 
   const totalLitres = filtered.reduce((s, t) => s + t.litres, 0);
   const uncompared = filtered.filter(t => {
@@ -184,7 +188,10 @@ export default function FuelListPage() {
     },
     { accessorKey: 'comparisonResult', header: 'Rezultatas', cell: ({ row }) => <Stack gap={4}>
       <StatusBadge status={effectiveComparisonResult(row.original)} />
-      {needsFuelAllocationReview(row.original) && <Text size="xs" c="orange.9">Tikrinti pylimą į vilkiką</Text>}
+      {needsFuelAllocationReview(row.original) && <Button size="compact-xs" variant="subtle" color="orange" onClick={(event) => {
+        event.stopPropagation();
+        navigate(`/kuras/${row.original.id}`);
+      }}>Tikrinti pylimą į vilkiką</Button>}
     </Stack> },
     { accessorKey: 'reviewProgress', header: 'Peržiūros eiga', cell: ({ row }) => <StatusBadge status={row.original.reviewProgress} /> },
   ];
@@ -295,6 +302,7 @@ export default function FuelListPage() {
             setVehicleTypeFilter(tab);
             const next = new URLSearchParams(searchParams);
             next.delete('vehicle');
+            if (tab === 'trailers') next.delete('allocation');
             setSearchParams(next, { replace: true });
           }
         }}
@@ -307,6 +315,19 @@ export default function FuelListPage() {
         ]}
         mb="md"
       />
+
+      {flaggedAllocations > 0 && (
+        <Alert color="orange" mb="md" title={`Vilkikams priskirti pylimai, kurių kiekis mažesnis nei ${fuelCheckThreshold} l`}>
+          <Group justify="space-between">
+            <Text size="sm">Patikrinkite, ar kuras buvo piltas į vilkiką, ar į puspriekabę.</Text>
+            <Button size="xs" variant="light" color="orange" onClick={() => {
+              setActiveTab('trucks');
+              setVehicleTypeFilter('trucks');
+              setSearchParams(allocationFilter && activeTab === 'trucks' ? { tab: 'trucks' } : { tab: 'trucks', allocation: 'check' }, { replace: true });
+            }}>{allocationFilter && activeTab === 'trucks' ? 'Rodyti visas operacijas' : `Tikrinti pylimus (${flaggedAllocations})`}</Button>
+          </Group>
+        </Alert>
+      )}
 
       {activeTab === 'import' && (
         <Card padding="md" radius="sm" style={{ backgroundColor: 'var(--color-surface)' }}>

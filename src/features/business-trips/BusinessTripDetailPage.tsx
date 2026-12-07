@@ -5,7 +5,7 @@ import { useGetBusinessTripById, useApproveBusinessTrip, useUpdateTripPerDiem } 
 import { PageHeader } from '@/components/ui/PageHeader';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { useGetOrders } from '@/lib/hooks';
-import { orderRouteDates } from './order-route-dates';
+import { routePointDateAndCountry } from './order-route-dates';
 import { formatCurrency, formatDate, formatDateTime } from '@/utils/format';
 import { useState, useRef, useEffect } from 'react';
 import { downloadElementAsPdf, printElement } from '@/utils/documents';
@@ -34,6 +34,10 @@ export default function BusinessTripDetailPage() {
 
   if (isLoading) return <Text c="var(--color-text-hint)">Kraunama...</Text>;
   if (!trip) return <Text>Komandiruotė nerasta</Text>;
+  const totalPerDiem = [
+    ...Object.values(trip.perDiemByOrder ?? {}),
+    ...Object.values(trip.perDiemByRoutePoint ?? {}).flatMap(amounts => Object.values(amounts)),
+  ].reduce((sum, amount) => sum + amount, 0);
 
   return (
     <Box>
@@ -95,27 +99,42 @@ export default function BusinessTripDetailPage() {
           <Card radius="sm"><Stack gap="md">
             {trip.linkedOrderIds.length === 0 ? <Text c="var(--color-text-hint)">Užsakymų nėra.</Text> :
               <Table>
-                <Table.Thead><Table.Tr><Table.Th>Užsakymas</Table.Th><Table.Th>Pakrovimas ir šalis</Table.Th><Table.Th>Iškrovimas ir šalis</Table.Th><Table.Th>Dienpinigiai (€)</Table.Th></Table.Tr></Table.Thead>
+                <Table.Thead><Table.Tr><Table.Th>Užsakymas</Table.Th><Table.Th>Maršruto taškas</Table.Th><Table.Th>Data ir šalis</Table.Th><Table.Th>Dienpinigiai (€)</Table.Th></Table.Tr></Table.Thead>
                 <Table.Tbody>
-                  {trip.linkedOrderIds.map((oid, i) => {
+                  {trip.linkedOrderIds.flatMap((oid, i) => {
                     const order = orders?.find(item => item.id === oid);
                     const number = order?.internalNumber ?? trip.linkedOrderNumbers[i] ?? oid;
-                    const amount = draftAmounts[oid] ?? trip.perDiemByOrder?.[oid] ?? 0;
-                    return <Table.Tr key={oid}>
-                      <Table.Td><Text component={Link} to={`/uzsakymai/${oid}`} fw={500}>{number}</Text></Table.Td>
-                      <Table.Td>{orderRouteDates(order, 'Pakrovimas')}</Table.Td>
-                      <Table.Td>{orderRouteDates(order, 'Iškrovimas')}</Table.Td>
-                      <Table.Td><Group gap="xs">
-                        <NumberInput aria-label={`Dienpinigiai ${number}`} value={amount} min={0} decimalScale={2} w={125}
-                          onChange={value => setDraftAmounts(current => ({ ...current, [oid]: typeof value === 'number' ? value : 0 }))} />
-                        <Button variant="light" size="xs" loading={updatePerDiem.isPending} disabled={amount === (trip.perDiemByOrder?.[oid] ?? 0)}
-                          onClick={() => updatePerDiem.mutate({ tripId: trip.id, orderId: oid, amount })}>Išsaugoti</Button>
-                      </Group></Table.Td>
-                    </Table.Tr>;
+                    const orderLink = <Text component={Link} to={`/uzsakymai/${oid}`} fw={500}>{number}</Text>;
+                    const rows = (order?.routePoints ?? []).map((point, index) => {
+                      const key = JSON.stringify([trip.id, oid, point.id]);
+                      const saved = trip.perDiemByRoutePoint?.[oid]?.[point.id] ?? 0;
+                      const amount = draftAmounts[key] ?? saved;
+                      return <Table.Tr key={key}>
+                        <Table.Td>{orderLink}</Table.Td>
+                        <Table.Td>{index + 1}. {point.type}</Table.Td>
+                        <Table.Td>{routePointDateAndCountry(point)}</Table.Td>
+                        <Table.Td><Group gap="xs">
+                          <NumberInput aria-label={`Dienpinigiai ${number}, ${index + 1}. ${point.type}`} value={amount} min={0} decimalScale={2} w={125}
+                            onChange={value => setDraftAmounts(current => ({ ...current, [key]: typeof value === 'number' ? value : 0 }))} />
+                          <Button variant="light" size="xs" loading={updatePerDiem.isPending} disabled={amount === saved}
+                            onClick={() => updatePerDiem.mutate({ tripId: trip.id, orderId: oid, pointId: point.id, amount })}>Išsaugoti</Button>
+                        </Group></Table.Td>
+                      </Table.Tr>;
+                    });
+                    const legacyAmount = trip.perDiemByOrder?.[oid] ?? 0;
+                    if (legacyAmount > 0) rows.push(<Table.Tr key={oid}>
+                      <Table.Td>{orderLink}</Table.Td><Table.Td colSpan={2}>Anksčiau įvesta suma užsakymui</Table.Td>
+                      <Table.Td>{formatCurrency(legacyAmount, 'EUR')}</Table.Td>
+                    </Table.Tr>);
+                    if (rows.length === 0) rows.push(<Table.Tr key={oid}>
+                      <Table.Td>{orderLink}</Table.Td><Table.Td colSpan={3}>Maršruto taškų nėra.</Table.Td>
+                    </Table.Tr>);
+                    return rows;
                   })}
                 </Table.Tbody>
               </Table>
             }
+            <Text fw={500}>Dienpinigiai iš viso {formatCurrency(totalPerDiem, 'EUR')}</Text>
           </Stack></Card>
         </Tabs.Panel>
 
@@ -156,7 +175,7 @@ export default function BusinessTripDetailPage() {
             <Box><Text fz="13px" c="var(--color-text-hint)">Šalys</Text><Text>{trip.countries.join(', ')}</Text></Box>
             <Box><Text fz="13px" c="var(--color-text-hint)">Miestai</Text><Text>{trip.cities.join(', ')}</Text></Box>
             <Box><Text fz="13px" c="var(--color-text-hint)">Vilkikas</Text><Text>{trip.truckPlate}</Text></Box>
-            <Box><Text fz="13px" c="var(--color-text-hint)">Užsakymai</Text><Text>{trip.linkedOrderNumbers.join(', ')}</Text><Text>Dienpinigiai iš viso: {formatCurrency(Object.values(trip.perDiemByOrder ?? {}).reduce((sum, amount) => sum + amount, 0), 'EUR')}</Text></Box>
+            <Box><Text fz="13px" c="var(--color-text-hint)">Užsakymai</Text><Text>{trip.linkedOrderNumbers.join(', ')}</Text><Text>Dienpinigiai iš viso {formatCurrency(totalPerDiem, 'EUR')}</Text></Box>
             <Divider my="sm" />
             <Group gap="md" grow>
               <Box><Text fz="13px" c="var(--color-text-hint)">Paruošė</Text><Text>{trip.preparerName}</Text></Box>

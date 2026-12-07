@@ -551,6 +551,7 @@ export interface BusinessTrip {
   linkedOrderIds: string[];
   linkedOrderNumbers: string[];
   perDiemByOrder?: Record<string, number>;
+  perDiemByRoutePoint?: Record<string, Record<string, number>>;
   truckId: string | null;
   truckPlate: string;
   trailerId: string | null;

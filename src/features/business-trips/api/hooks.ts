@@ -47,7 +47,14 @@ export function useCreateBusinessTrip() {
         cities: data.cities ?? [],
         route: data.route ?? '',
         linkedOrderIds: data.linkedOrderIds ?? [],
-        perDiemByOrder: Object.fromEntries((data.linkedOrderIds ?? []).map(orderId => [orderId, data.perDiemByOrder?.[orderId] ?? 0])),
+        perDiemByRoutePoint: Object.fromEntries(dataStore.orders
+          .filter(order => data.linkedOrderIds?.includes(order.id))
+          .map(order => [order.id, Object.fromEntries(order.routePoints.flatMap(point => {
+            const amount = data.perDiemByRoutePoint?.[order.id]?.[point.id];
+            return typeof amount === 'number' && Number.isFinite(amount) && amount >= 0
+              ? [[point.id, Math.round(amount * 100) / 100]]
+              : [];
+          }))])),
         linkedOrderNumbers: data.linkedOrderIds?.map(oid => dataStore.orders.find(o => o.id === oid)?.internalNumber ?? '') ?? [],
         truckId: data.truckId ?? null,
         truckPlate: dataStore.trucks.find(t => t.id === data.truckId)?.plate ?? '',
@@ -103,13 +110,19 @@ export function useApproveBusinessTrip() {
 export function useUpdateTripPerDiem() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ tripId, orderId, amount }: { tripId: string; orderId: string; amount: number }) => {
+    mutationFn: async ({ tripId, orderId, pointId, amount }: { tripId: string; orderId: string; pointId: string; amount: number }) => {
       const index = dataStore.businessTrips.findIndex(item => item.id === tripId);
       const trip = dataStore.businessTrips[index];
-      if (!trip?.linkedOrderIds.includes(orderId) || !Number.isFinite(amount) || amount < 0) throw new Error('Netinkama dienpinigių suma');
+      const order = dataStore.orders.find(item => item.id === orderId);
+      if (!trip?.linkedOrderIds.includes(orderId) || !order?.routePoints.some(point => point.id === pointId) || !Number.isFinite(amount) || amount < 0) {
+        throw new Error('Netinkama dienpinigių suma');
+      }
       dataStore.businessTrips[index] = {
         ...trip, updatedAt: new Date().toISOString(),
-        perDiemByOrder: { ...trip.perDiemByOrder, [orderId]: Math.round(amount * 100) / 100 },
+        perDiemByRoutePoint: {
+          ...trip.perDiemByRoutePoint,
+          [orderId]: { ...trip.perDiemByRoutePoint?.[orderId], [pointId]: Math.round(amount * 100) / 100 },
+        },
       };
       dataStore.notify();
     },

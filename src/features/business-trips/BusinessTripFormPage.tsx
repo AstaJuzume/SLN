@@ -7,7 +7,7 @@ import { useGetEmployees, useGetOrders, useGetTrucks, useGetTrailers } from '@/l
 import { useCurrentUserValue } from '@/features/auth/api/hooks';
 import { PageHeader, Card, SectionTitle } from '@/components/ui';
 import { TextField, TextAreaField, SelectField, DateTimeField } from '@/components/ui';
-import { orderRouteDates } from './order-route-dates';
+import { routePointDateAndCountry } from './order-route-dates';
 
 export default function BusinessTripFormPage() {
   const navigate = useNavigate();
@@ -41,7 +41,7 @@ export default function BusinessTripFormPage() {
   const [route, setRoute] = useState([...new Set(presetOrder?.routePoints.map(p => p.city) ?? [])].join(' → '));
   const [truckId, setTruckId] = useState(presetOrder?.truckId ?? '');
   const [trailerId, setTrailerId] = useState(presetOrder?.trailerId ?? '');
-  const [perDiemByOrder, setPerDiemByOrder] = useState<Record<string, number>>({});
+  const [perDiemByRoutePoint, setPerDiemByRoutePoint] = useState<Record<string, Record<string, number>>>({});
   const [linkedOrderIds, setLinkedOrderIds] = useState<string[]>(presetOrder ? [presetOrder.id] : []);
   const [notes, setNotes] = useState('');
   const [preparerId, setPreparerId] = useState(currentUser?.id ?? '');
@@ -90,7 +90,7 @@ export default function BusinessTripFormPage() {
       cities: citiesList,
       route,
       linkedOrderIds,
-      perDiemByOrder,
+      perDiemByRoutePoint,
       truckId: truckId || null,
       trailerId: trailerId || null,
       assignmentNotes: notes,
@@ -172,9 +172,7 @@ export default function BusinessTripFormPage() {
                       <Box style={{ width: 24 }} />
                       <Text fz="13px" c="var(--color-text-hint)" style={{ flex: 1 }}>Užsakymo nr.</Text>
                       <Text fz="13px" c="var(--color-text-hint)" style={{ flex: 1.5 }}>Maršrutas</Text>
-                      <Text fz="13px" c="var(--color-text-hint)" style={{ flex: 1.2 }}>Pakrovimas</Text>
-                      <Text fz="13px" c="var(--color-text-hint)" style={{ flex: 1.2 }}>Iškrovimas</Text>
-                      <Text fz="13px" c="var(--color-text-hint)" style={{ width: 130 }}>Dienpinigiai (€)</Text>
+                      <Text fz="13px" c="var(--color-text-hint)" style={{ flex: 3 }}>Pakrovimo ir iškrovimo taškai</Text>
                     </Group>
                     {empOrders.map(o => {
                       const loading = o.routePoints.find(p => p.type === 'Pakrovimas');
@@ -185,10 +183,21 @@ export default function BusinessTripFormPage() {
                           <input type="checkbox" aria-label={`Pridėti užsakymą ${o.internalNumber}`} checked={linkedOrderIds.includes(o.id)} onChange={(e) => toggleOrder(o.id, e.currentTarget.checked)} style={{ width: 16, height: 16 }} />
                           <Text fz="13px" style={{ flex: 1 }}>{o.internalNumber}</Text>
                           <Text fz="13px" style={{ flex: 1.5 }}>{routeStr}</Text>
-                          <Text fz="13px" c="var(--color-text-secondary)" style={{ flex: 1.2 }}>{orderRouteDates(o, 'Pakrovimas')}</Text>
-                          <Text fz="13px" c="var(--color-text-secondary)" style={{ flex: 1.2 }}>{orderRouteDates(o, 'Iškrovimas')}</Text>
-                          <NumberInput aria-label={`Dienpinigiai ${o.internalNumber}`} w={130} min={0} decimalScale={2}
-                            disabled={!linkedOrderIds.includes(o.id)} value={perDiemByOrder[o.id] ?? ''} onChange={value => setPerDiemByOrder(current => ({ ...current, [o.id]: typeof value === 'number' ? value : 0 }))} />
+                          <Stack gap="xs" style={{ flex: 3 }}>
+                            {o.routePoints.length === 0 && <Text size="sm" c="dimmed">Maršruto taškų nėra.</Text>}
+                            {o.routePoints.map((point, index) => (
+                              <Group key={point.id} gap="xs" justify="space-between">
+                                <Text size="sm">{index + 1}. {point.type} · {routePointDateAndCountry(point)}</Text>
+                                <NumberInput label="Dienpinigiai (€)" aria-label={`Dienpinigiai ${o.internalNumber}, ${index + 1}. ${point.type}`}
+                                  w={125} min={0} decimalScale={2} disabled={!linkedOrderIds.includes(o.id)}
+                                  value={perDiemByRoutePoint[o.id]?.[point.id] ?? ''}
+                                  onChange={value => setPerDiemByRoutePoint(current => ({
+                                    ...current,
+                                    [o.id]: { ...current[o.id], [point.id]: typeof value === 'number' ? value : 0 },
+                                  }))} />
+                              </Group>
+                            ))}
+                          </Stack>
                         </Group>
                       );
                     })}

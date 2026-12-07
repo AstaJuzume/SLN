@@ -133,7 +133,9 @@ function NotificationPopover({ children }: { children: React.ReactNode }) {
   const [readIds, setReadIds] = useState<Set<string>>(new Set());
 
   const expiringReminders = (reminders ?? []).filter(r => !r.read && r.category === 'document' && (isExpired(r.deadline) || isExpiringSoon(r.deadline, 30)));
-  const fuelIssues = (fuelTxns ?? []).filter(t => t.comparisonResult !== 'Sutampa' || needsFuelAllocationReview(t));
+  const fuelIssues = (fuelTxns ?? [])
+    .filter(t => t.comparisonResult !== 'Sutampa' || needsFuelAllocationReview(t))
+    .sort((a, b) => Number(needsFuelAllocationReview(b)) - Number(needsFuelAllocationReview(a)));
   const invoiceErrors = (invoices ?? []).filter(i => i.sendStatus === 'Siuntimo klaida' || i.transferStatus === 'Perdavimo klaida');
 
   const items: NotificationItem[] = [

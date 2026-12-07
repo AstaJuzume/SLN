@@ -97,20 +97,19 @@ export function useLinkTransaction() {
       id: string; vehicleId: string; vehicleType: 'Vilkikas' | 'Puspriekabė'; vehiclePlate: string;
     }) => {
       await dataStore.delay();
-      const ft = dataStore.fuelTransactions.find((t) => t.id === id);
-      if (!ft) throw new Error('Operacija nerasta');
-      ft.vehicleId = vehicleId;
-      ft.vehicleType = vehicleType;
-      ft.vehiclePlate = vehiclePlate;
-      ft.comparisonResult = 'Trūksta duomenų';
+      const ft = dataStore.fuelTransactions.find(t => t.id === id);
+      if (!ft || ft.vehicleId !== null) throw new Error('Operacija nerasta arba jau susieta');
+      const updated: FuelTransaction = { ...ft, vehicleId, vehicleType, vehiclePlate, assignmentBasis: 'Rankinis susiejimas', comparisonResult: 'Trūksta duomenų' };
+      dataStore.fuelTransactions = dataStore.fuelTransactions.map(item => item.id === id ? updated : item);
       dataStore.notify();
-      return ft;
+      return updated;
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['fuel-transactions'] });
       qc.invalidateQueries({ queryKey: ['fuel-transaction'] });
       notifications.show({ message: 'Operacija susieta su transportu', color: 'green' });
     },
+    onError: () => notifications.show({ message: 'Nepavyko susieti operacijos su transportu', color: 'red' }),
   });
 }
 

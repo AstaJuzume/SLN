@@ -3,7 +3,8 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { Card, Group, Button, Box, Text, Stack, Divider, Textarea, Alert, SimpleGrid, Modal, Select, NumberInput } from '@mantine/core';
 import { Warning, Play, FloppyDisk, Link as LinkIcon, Paperclip, ChatTeardropText, CheckCircle, ArrowsClockwise } from '@phosphor-icons/react';
 import { useGetFuelTransactionById, useStartReview, useSaveReviewNote, useLinkTransaction, useMoveFuelToTrailer } from './api/hooks';
-import { useGetTrailers } from '@/lib/hooks';
+import { useGetTrailers, useGetTrucks } from '@/lib/hooks';
+import type { VehicleType } from '@/lib/types';
 import { needsFuelAllocationReview, fuelCheckThreshold } from './fuel-allocation';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { notifications } from '@mantine/notifications';
@@ -19,10 +20,13 @@ export default function FuelComparisonPage() {
   const linkMut = useLinkTransaction();
   const [noteText, setNoteText] = useState('');
   const { data: trailers } = useGetTrailers();
+  const { data: trucks } = useGetTrucks();
   const moveFuel = useMoveFuelToTrailer();
   const [moving, setMoving] = useState(false);
   const [trailerId, setTrailerId] = useState<string | null>(null);
   const [litres, setLitres] = useState<number | string>('');
+  const [linking, setLinking] = useState(false);
+  const [vehicleId, setVehicleId] = useState<string | null>(null);
 
 
   if (isLoading) return <Text c="var(--color-text-hint)">Kraunama...</Text>;
@@ -39,6 +43,11 @@ export default function FuelComparisonPage() {
   const effectiveResult = isTruck ? 'Trūksta duomenų' : txn.comparisonResult;
   const isMismatch = effectiveResult === 'Kiekio neatitikimas';
   const isUnlinked = txn.comparisonResult === 'Nesusieta operacija';
+  const vehicles = [
+    ...(trucks ?? []).filter(vehicle => vehicle.active).map(vehicle => ({ ...vehicle, type: 'Vilkikas' as VehicleType })),
+    ...(trailers ?? []).filter(vehicle => vehicle.active).map(vehicle => ({ ...vehicle, type: 'Puspriekabė' as VehicleType })),
+  ];
+  const selectedVehicle = vehicles.find(vehicle => vehicle.id === vehicleId);
 
   return (
     <Box>
@@ -54,12 +63,23 @@ export default function FuelComparisonPage() {
           ...(txn.reviewProgress === 'Peržiūrėta' ? [{ label: 'Pakartoti palyginimą', icon: <ArrowsClockwise size={16} />, variant: 'primary' as const, onClick: () => notifications.show({ message: 'Pakartotinas palyginimas – demo', color: 'blue' }) }] : []),
           { label: 'Pridėti paaiškinimą', icon: <ChatTeardropText size={16} />, variant: 'secondary' as const, onClick: () => { if (!noteText) { document.getElementById('review-note-input')?.focus(); return; } handleSaveNote(); } },
           { label: 'Pridėti priedą', icon: <Paperclip size={16} />, variant: 'secondary' as const, onClick: () => notifications.show({ message: 'Priedo pridėjimas – demo', color: 'blue' }) },
-          { label: 'Pakeisti susiejimą', icon: <LinkIcon size={16} />, variant: 'tertiary' as const, onClick: () => notifications.show({ message: 'Susiejimo keitimas – demo', color: 'blue' }) },
+          ...(isUnlinked ? [{ label: 'Susieti su transportu', icon: <LinkIcon size={16} />, variant: 'tertiary' as const, onClick: () => setLinking(true) }] : []),
         ]}
       />
 
+      <Modal opened={linking} onClose={() => setLinking(false)} title="Susieti kuro operaciją su transportu">
+        <Stack>
+          <Select label="Transportas" searchable value={vehicleId} onChange={setVehicleId}
+            data={vehicles.map(vehicle => ({ value: vehicle.id, label: `${vehicle.type} · ${vehicle.plate}` }))} />
+          <Button loading={linkMut.isPending} disabled={!selectedVehicle} onClick={() => {
+            if (!id || !selectedVehicle) return;
+            linkMut.mutate({ id, vehicleId: selectedVehicle.id, vehicleType: selectedVehicle.type, vehiclePlate: selectedVehicle.plate },
+              { onSuccess: () => setLinking(false) });
+          }}>Išsaugoti susiejimą</Button>
+        </Stack>
+      </Modal>
       {needsFuelAllocationReview(txn) && <Alert color="orange" icon={<Warning size={16} />} mb="md">
-        Į vilkiką priskirta mažiau nei {fuelCheckThreshold} l. Patikrinkite, ar dalis kuro buvo pilta į puspriekabę.
+        Vilkikui priskirta mažiau nei {fuelCheckThreshold} l. Patikrinkite, ar visas kuras arba jo dalis buvo pilta į puspriekabę.
       </Alert>}
       {(isTruck && txn.litres > 0) && <Button mb="md" variant="outline" onClick={() => { setTrailerId(null); setLitres(txn.litres); setMoving(true); }}>Perskirstyti į puspriekabę</Button>}
       <Modal opened={moving} onClose={() => setMoving(false)} title="Perskirstyti kurą į puspriekabę">
@@ -234,7 +254,7 @@ export default function FuelComparisonPage() {
       {isUnlinked && (
         <Alert icon={<LinkIcon size={16} />} color="orange" variant="light">
           Operacija nesusieta su transportu. Susiekite ją su teisingu vilkiku ar puspriekabe.
-          <Button size="sm" ml="sm" variant="subtle" onClick={() => navigate('/kuras')}>Susieti</Button>
+          <Button size="sm" ml="sm" variant="subtle" onClick={() => setLinking(true)}>Susieti</Button>
         </Alert>
       )}
 
